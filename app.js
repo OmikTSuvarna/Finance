@@ -5,7 +5,7 @@ const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const num=v=>{const n=parseFloat(String(v).replace(/,/g,''));return isFinite(n)?n:0};
 const r2=n=>Math.round(n*100)/100;
-const fmt=(n,c='SAR')=>(c==='INR'?'₹':'SAR ')+r2(n).toLocaleString(c==='INR'?'en-IN':'en-US',{maximumFractionDigits:2});
+const fmt=(n,c='SAR')=>(c==='INR'?'₹':(/^[A-Z]{3}$/.test(c)?c:'?')+' ')+r2(n).toLocaleString(c==='INR'?'en-IN':'en-US',{maximumFractionDigits:2});
 const pad=n=>String(n).padStart(2,'0');
 const iso=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
 const today=()=>iso(new Date());
@@ -25,7 +25,10 @@ function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){alert('
 const byId=(list,id)=>list.find(x=>x.id===id);
 const acc=id=>byId(S.accounts,id), card=id=>byId(S.cards,id), cat=id=>byId(S.cats,id);
 const cats=b=>S.cats.filter(c=>c.bucket===b);
-const toSAR=(a,cur)=>cur==='INR'?a/(S.settings.inr||1):a;
+// units of each currency per 1 riyal; INR keeps the rate saved by the first version
+const rates=()=>({AED:0.9793,...S.settings.rates,INR:S.settings.inr||24});
+const curOptions=()=>['SAR',...Object.keys(rates())].filter(c=>/^[A-Z]{3}$/.test(c)).map(c=>`<option>${c}</option>`).join('');
+const toSAR=(a,cur)=>cur==='SAR'?a:a/(rates()[cur]||1);
 const srcCur=src=>{const [k,id]=src.split(':');const a=k==='a'?acc(id):acc(card(id)?.accountId);return a?a.cur:'SAR'};
 const srcName=src=>{if(!src)return'';const [k,id]=src.split(':');if(k==='a')return acc(id)?.name||'Deleted account';const c=card(id);return c?(acc(c.accountId)?.name||'')+' '+c.name:'Deleted card'};
 // account affected by a source: the account itself or a debit card's account
@@ -169,7 +172,7 @@ function ask(title,fields,onSave,onDelete){
 }
 const inUse=f=>{if(S.tx.some(f)){alert('This has transactions in history, so it cannot be deleted.');return true}return false};
 const forms={
-  acc(a){ask(a?'Edit account':'Add account',[['name','Bank name','text',a?.name||''],['cur','Currency','select',a?.cur,'<option>SAR</option><option>INR</option>'],['bal','Current balance','num',a?balance(a.id):'']],
+  acc(a){ask(a?'Edit account':'Add account',[['name','Bank name','text',a?.name||''],['cur','Currency','select',a?.cur,curOptions()],['bal','Current balance','num',a?balance(a.id):'']],
     v=>{if(!a){S.accounts.push({id:uid(),name:v.name,cur:v.cur,opening:num(v.bal)})}else{a.opening=r2(a.opening+num(v.bal)-balance(a.id));a.name=v.name;if(!S.tx.some(t=>srcCur(t.src||'a:'+t.to)===a.cur))a.cur=v.cur}},
     a&&(()=>{if(inUse(t=>t.to===a.id||t.paidBack===a.id||(t.src||'')==='a:'+a.id||card((t.src||'').slice(2))?.accountId===a.id||card(t.card)?.accountId===a.id)||!confirm('Delete this account and its cards?'))return false;S.accounts=S.accounts.filter(x=>x!==a);S.cards=S.cards.filter(c=>c.accountId!==a.id)}))},
   card(accountId,c){const owe=c?owed(c.id):0;ask(c?'Edit card':'Add card',[['name','Card name','text',c?.name||''],['type','Type','select',c?.type,'<option value="debit">Debit</option><option value="credit">Credit</option>'],['day','Statement day (credit only, 1–28)','num',c?.stmtDay||6],['owed','Amount currently owed (credit only)','num',owe||'']],
@@ -179,7 +182,7 @@ const forms={
   cat(bucket,c){ask(c?'Edit category':'Add category',[['name','Name','text',c?.name||''],...(bucket==='sink'?[['opening','Already saved in this fund (SAR)','num',c?.opening||'']]:[])],
     v=>{if(c){c.name=v.name;if(bucket==='sink')c.opening=num(v.opening)}else S.cats.push({id:uid(),bucket,name:v.name,pct:0,opening:num(v.opening)})},
     c&&(()=>{if(inUse(t=>t.cat===c.id)||!confirm('Delete this category?'))return false;S.cats=S.cats.filter(x=>x!==c);bdm=null}))},
-  inv(i){ask(i?'Update investment':'Add investment',[['name','Name','text',i?.name||''],['cur','Currency','select',i?.cur,'<option>SAR</option><option>INR</option>'],['invested','Total amount you put in','num',i?.invested??''],['value','Current value','num',i?.value??''],['monthly','Monthly contribution','num',i?.monthly??'']],
+  inv(i){ask(i?'Update investment':'Add investment',[['name','Name','text',i?.name||''],['cur','Currency','select',i?.cur,curOptions()],['invested','Total amount you put in','num',i?.invested??''],['value','Current value','num',i?.value??''],['monthly','Monthly contribution','num',i?.monthly??'']],
     v=>{const o={name:v.name,cur:i&&S.tx.some(t=>t.inv===i.id)?i.cur:v.cur,invested:num(v.invested),value:num(v.value),monthly:num(v.monthly)};if(i)Object.assign(i,o);else S.investments.push({id:uid(),...o})},
     i&&(()=>{if(inUse(t=>t.inv===i.id)||!confirm('Delete this investment?'))return false;S.investments=S.investments.filter(x=>x!==i)}))},
   pay(i){const list=S.accounts.filter(a=>a.cur===i.cur);if(!list.length)return alert('Add a '+i.cur+' account first. For money sent abroad, record a transfer to it.');
@@ -213,8 +216,15 @@ function txSheet(t){
 }
 function valid(o){return o&&o.v===1&&o.settings&&o.budgets&&['accounts','cards','investments','tx','cats'].every(k=>Array.isArray(o[k])&&o[k].every(x=>/^[a-z0-9]+$/i.test(x.id)))}
 function settings(){
-  ask('Settings',[['inr','Rupees per 1 riyal (check today’s rate)','num',S.settings.inr],['payday','Salary day (from this day, income counts to next month)','num',S.settings.payday],['low','Lower bound, % of budget','num',S.settings.low]],
-    v=>{S.settings={inr:num(v.inr)||S.settings.inr,payday:num(v.payday)||24,low:Math.min(100,Math.max(0,num(v.low)))}});
+  const others=Object.keys(rates()).filter(c=>c!=='INR');
+  ask('Settings',[['inr','INR per 1 riyal (check today’s rate)','num',S.settings.inr],
+    ...others.map(c=>['r_'+c,c+' per 1 riyal','num',rates()[c]]),
+    ['code','Add another currency (3-letter code, e.g. USD)','text',''],['codeRate','Its amount per 1 riyal','num',''],
+    ['payday','Salary day (from this day, income counts to next month)','num',S.settings.payday],['low','Lower bound, % of budget','num',S.settings.low]],
+    v=>{const r={};for(const c of others)r[c]=num(v['r_'+c])||rates()[c];
+      const code=v.code.trim().toUpperCase();
+      if(code){if(/^[A-Z]{3}$/.test(code)&&code!=='SAR'&&code!=='INR'&&num(v.codeRate)>0)r[code]=num(v.codeRate);else alert('Currency not added. Enter a 3-letter code and its rate.')}
+      S.settings={inr:num(v.inr)||S.settings.inr,rates:r,payday:num(v.payday)||24,low:Math.min(100,Math.max(0,num(v.low)))}});
   const d=$('#dlg');d.insertAdjacentHTML('beforeend',`<div class="card"><h2>Backup</h2><div class="dim">Your data lives only on this phone. Export often.</div><button data-exp>Export backup</button><label>Restore from backup<input type="file" id="imp" accept=".json,application/json"></label></div>`);
   $('[data-exp]',d).onclick=async()=>{const file=new File([JSON.stringify(S)],'budget-backup-'+today()+'.json',{type:'application/json'});
     if(navigator.canShare?.({files:[file]})){try{await navigator.share({files:[file]})}catch(e){}return}
